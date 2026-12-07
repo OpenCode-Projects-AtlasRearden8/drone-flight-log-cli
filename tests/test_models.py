@@ -41,6 +41,8 @@ def test_create_accepts_iso_date():
         ("duration_min", 0, "duration"),
         ("duration_min", "abc", "duration"),
         ("battery_cycles", -1, "cycles"),
+        ("duration_min", 18.5, "whole number"),
+        ("battery_cycles", 2.5, "whole number"),
         ("location", "  ", "location"),
         ("aircraft", "", "aircraft"),
         ("battery", "", "battery"),

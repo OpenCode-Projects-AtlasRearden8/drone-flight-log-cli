@@ -84,3 +84,18 @@ def test_default_data_path_falls_back_to_home(monkeypatch, tmp_path):
     monkeypatch.delenv("DRONEFLIGHT_DATA", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     assert default_data_path() == tmp_path / ".droneflight" / "flights.json"
+
+
+def test_delete_removes_flight(tmp_path):
+    store = FlightStore(tmp_path / "flights.json")
+    store.add(make_flight("aaaa1111"))
+    store.add(make_flight("bbbb2222"))
+    removed = store.delete("AAAA1111")
+    assert removed.id == "aaaa1111"
+    assert [flight.id for flight in store.load()] == ["bbbb2222"]
+
+
+def test_delete_missing_raises(tmp_path):
+    store = FlightStore(tmp_path / "flights.json")
+    with pytest.raises(KeyError):
+        store.delete("nope")

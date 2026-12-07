@@ -29,6 +29,31 @@ def _store(args: argparse.Namespace) -> FlightStore:
     return FlightStore(path)
 
 
+def _resolve_flight(store: FlightStore, flight_id: str | None, last: bool) -> Flight:
+    if last:
+        flights = store.load()
+        if not flights:
+            raise ValueError("no flights logged yet")
+        latest = flights[0]
+        for flight in flights[1:]:
+            if flight.date >= latest.date:
+                latest = flight
+        return latest
+    if not flight_id:
+        raise ValueError("provide a flight id or pass --last")
+    return store.get(flight_id)
+
+
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a whole number") from exc
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be greater than zero")
+    return number
+
+
 def _print_table(headers: list[str], rows: list[list[str]]) -> None:
     widths = [len(header) for header in headers]
     for row in rows:
@@ -85,6 +110,43 @@ def cmd_list(args: argparse.Namespace) -> int:
         ["ID", "DATE", "LOCATION", "MIN", "AIRCRAFT", "BATTERY", "CYCLES", "INCIDENT"],
         rows,
     )
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    flight = _resolve_flight(_store(args), args.flight_id, args.last)
+    print(f"ID: {flight.id}")
+    print(f"Date: {flight.date}")
+    print(f"Location: {flight.location}")
+    print(f"Duration: {flight.duration_min} min ({format_minutes(flight.duration_min)})")
+    print(f"Aircraft: {flight.aircraft}")
+    print(f"Battery: {flight.battery}")
+    print(f"Battery cycles: {flight.battery_cycles}")
+    print(f"Conditions: {flight.conditions}")
+    print(f"Incident: {flight.incident or '(none)'}")
+    print("Notes:")
+    print(flight.notes or "(none)")
+    return 0
+
+
+def cmd_delete(args: argparse.Namespace) -> int:
+    store = _store(args)
+    flight = _resolve_flight(store, args.flight_id, args.last)
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print(
+                "error: pass --yes to delete a flight in a non-interactive shell",
+                file=sys.stderr,
+            )
+            return 1
+        answer = input(
+            f"Delete flight {flight.id} from {flight.date} at {flight.location}? [y/N] "
+        ).strip().lower()
+        if answer not in {"y", "yes"}:
+            print("Cancelled.")
+            return 0
+    store.delete(flight.id)
+    print(f"Deleted flight {flight.id} from {flight.date} at {flight.location}.")
     return 0
 
 
@@ -148,7 +210,7 @@ def cmd_export(args: argparse.Namespace) -> int:
 
 def cmd_draft_notes(args: argparse.Namespace) -> int:
     store = _store(args)
-    flight = store.get(args.flight_id)
+    flight = _resolve_flight(store, args.flight_id, args.last)
     text = draft_flight_notes(
         flight,
         base_url=args.base_url,
@@ -194,8 +256,21 @@ def build_parser() -> argparse.ArgumentParser:
     add.set_defaults(func=cmd_add)
 
     list_cmd = sub.add_parser("list", help="List logged flights")
-    list_cmd.add_argument("--limit", type=int, default=None, help="Show only N newest")
+    list_cmd.add_argument(
+        "--limit", type=_positive_int, default=None, help="Show only N newest"
+    )
     list_cmd.set_defaults(func=cmd_list)
+
+    show = sub.add_parser("show", help="Show every field for one flight")
+    show.add_argument("flight_id", nargs="?", help="Flight id from the list command")
+    show.add_argument("--last", action="store_true", help="Use the most recent flight")
+    show.set_defaults(func=cmd_show)
+
+    delete = sub.add_parser("delete", help="Delete a flight record")
+    delete.add_argument("flight_id", nargs="?", help="Flight id from the list command")
+    delete.add_argument("--last", action="store_true", help="Use the most recent flight")
+    delete.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
+    delete.set_defaults(func=cmd_delete)
 
     summary = sub.add_parser("summary", help="Show flight hours")
     summary.add_argument("--year", type=int, default=None, help="Filter to one year")
@@ -204,7 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
     batteries = sub.add_parser("batteries", help="Show battery cycles and retirement flags")
     batteries.add_argument(
         "--threshold",
-        type=int,
+        type=_positive_int,
         default=DEFAULT_RETIREMENT_CYCLES,
         help=f"Retirement cycle threshold (default {DEFAULT_RETIREMENT_CYCLES})",
     )
@@ -216,7 +291,8 @@ def build_parser() -> argparse.ArgumentParser:
     export_cmd.set_defaults(func=cmd_export)
 
     draft = sub.add_parser("draft-notes", help="Draft notes with a local LLM endpoint")
-    draft.add_argument("flight_id", help="Flight id from the list command")
+    draft.add_argument("flight_id", nargs="?", help="Flight id from the list command")
+    draft.add_argument("--last", action="store_true", help="Use the most recent flight")
     draft.add_argument(
         "--base-url",
         default=os.environ.get("DRONEFLIGHT_LLM_BASE", DEFAULT_BASE_URL),

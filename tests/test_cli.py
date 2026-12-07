@@ -1,5 +1,7 @@
 import subprocess
 import sys
+
+import pytest
 from pathlib import Path
 
 from droneflight import cli
@@ -152,3 +154,84 @@ def test_module_entrypoint(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert "Logged flight" in result.stdout
+
+
+def test_show_prints_all_fields(tmp_path, capsys):
+    data = tmp_path / "flights.json"
+    cli.main(add_args(data, **{"--notes": "Client roof job", "--incident": "None"}))
+    flight = FlightStore(data).load()[0]
+    capsys.readouterr()
+    assert cli.main(["--data", str(data), "show", flight.id]) == 0
+    output = capsys.readouterr().out
+    assert "ID: " + flight.id in output
+    assert "Riverside Park" in output
+    assert "Battery cycles: 42" in output
+    assert "Client roof job" in output
+    assert "Incident: None" in output
+
+
+def test_delete_with_yes(tmp_path, capsys):
+    data = tmp_path / "flights.json"
+    cli.main(add_args(data))
+    flight = FlightStore(data).load()[0]
+    capsys.readouterr()
+    assert cli.main(["--data", str(data), "delete", flight.id, "--yes"]) == 0
+    assert "Deleted flight" in capsys.readouterr().out
+    assert FlightStore(data).load() == []
+
+
+def test_delete_requires_yes_when_not_interactive(tmp_path, capsys):
+    data = tmp_path / "flights.json"
+    cli.main(add_args(data))
+    flight = FlightStore(data).load()[0]
+    capsys.readouterr()
+    assert cli.main(["--data", str(data), "delete", flight.id]) == 1
+    assert "--yes" in capsys.readouterr().err
+    assert len(FlightStore(data).load()) == 1
+
+
+def test_invalid_limit_is_rejected(tmp_path):
+    with pytest.raises(SystemExit):
+        cli.main(["--data", str(tmp_path / "flights.json"), "list", "--limit", "0"])
+
+
+def test_draft_notes_save_appends_to_existing_notes(tmp_path, capsys, monkeypatch):
+    data = tmp_path / "flights.json"
+    cli.main(add_args(data, **{"--notes": "Existing note"}))
+    flight = FlightStore(data).load()[0]
+    capsys.readouterr()
+    monkeypatch.setattr(cli, "draft_flight_notes", lambda flight, **kwargs: "New note")
+    assert cli.main(["--data", str(data), "draft-notes", flight.id, "--save"]) == 0
+    assert FlightStore(data).get(flight.id).notes == "Existing note\n\nNew note"
+
+
+def test_show_and_draft_last(tmp_path, capsys, monkeypatch):
+    data = tmp_path / "flights.json"
+    cli.main(add_args(data, **{"--date": "2026-05-01", "--location": "Older"}))
+    cli.main(add_args(data, **{"--date": "2026-05-02", "--location": "Newest"}))
+    capsys.readouterr()
+    assert cli.main(["--data", str(data), "show", "--last"]) == 0
+    assert "Newest" in capsys.readouterr().out
+    monkeypatch.setattr(cli, "draft_flight_notes", lambda flight, **kwargs: "Latest note")
+    assert cli.main(["--data", str(data), "draft-notes", "--last"]) == 0
+    assert "Latest note" in capsys.readouterr().out
+
+
+def test_delete_last(tmp_path, capsys):
+    data = tmp_path / "flights.json"
+    cli.main(add_args(data, **{"--date": "2026-05-01", "--location": "Older"}))
+    cli.main(add_args(data, **{"--date": "2026-05-02", "--location": "Newest"}))
+    capsys.readouterr()
+    assert cli.main(["--data", str(data), "delete", "--last", "--yes"]) == 0
+    remaining = FlightStore(data).load()
+    assert [flight.location for flight in remaining] == ["Older"]
+
+
+def test_show_requires_id_or_last(tmp_path, capsys):
+    assert cli.main(["--data", str(tmp_path / "flights.json"), "show"]) == 1
+    assert "provide a flight id" in capsys.readouterr().err
+
+
+def test_draft_last_with_no_flights(tmp_path, capsys):
+    assert cli.main(["--data", str(tmp_path / "flights.json"), "draft-notes", "--last"]) == 1
+    assert "no flights logged yet" in capsys.readouterr().err

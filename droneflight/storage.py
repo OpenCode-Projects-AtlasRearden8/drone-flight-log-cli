@@ -64,3 +64,13 @@ class FlightStore:
                 self.save(flights)
                 return flight
         raise KeyError(f"no flight with id {flight.id!r}")
+
+    def delete(self, flight_id: str) -> Flight:
+        wanted = flight_id.strip().lower()
+        flights = self.load()
+        for index, existing in enumerate(flights):
+            if existing.id.lower() == wanted:
+                removed = flights.pop(index)
+                self.save(flights)
+                return removed
+        raise KeyError(f"no flight with id {flight_id!r}")

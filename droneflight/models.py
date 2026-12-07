@@ -13,21 +13,26 @@ def _clean_text(value: Any, name: str, required: bool = False) -> str:
     return text
 
 
-def _clean_duration(value: Any) -> int:
+def _whole_number(value: Any, name: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a whole number")
+    if isinstance(value, float) and not value.is_integer():
+        raise ValueError(f"{name} must be a whole number")
     try:
-        minutes = int(value)
+        return int(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError("duration must be a whole number of minutes") from exc
+        raise ValueError(f"{name} must be a whole number") from exc
+
+
+def _clean_duration(value: Any) -> int:
+    minutes = _whole_number(value, "duration")
     if minutes <= 0:
         raise ValueError("duration must be greater than zero")
     return minutes
 
 
 def _clean_cycles(value: Any) -> int:
-    try:
-        cycles = int(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("battery cycles must be a whole number") from exc
+    cycles = _whole_number(value, "battery cycles")
     if cycles < 0:
         raise ValueError("battery cycles cannot be negative")
     return cycles
